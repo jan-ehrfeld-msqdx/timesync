@@ -73,8 +73,78 @@ export async function listActivities({ source, tz, args, helpers }) { return ["D
 (see `sync.mjs`). The `id` must stay the same for the same entry between runs, because it is how
 the script finds what it booked earlier.
 
+## Enrichers (ticket numbers and details from git)
+
+An enricher adds detail to the entries after they were read. Switch them on with an `enrich` list in
+`config.json`; each block holds all settings of its enricher, and `--no-enrich` skips them for one run.
+The built-in one is `git` (`enrichers/git.mjs`, the settings are documented at the top of that file):
+
+```json
+"enrich": [ {
+  "type": "git",
+  "activities": ["Coding"],
+  "repos": [ { "path": "C:\\dev\\acme-api", "tag": "Acme" }, { "path": "C:\\dev\\beta-web", "tag": "Beta" } ],
+  "note_format": "{ticket} {commits}"
+} ]
+```
+
+How it works:
+- List every repo you work in once, with the client tag it belongs to. The same entry can contain commits
+  from several repos; commits of a repo only count for entries of its own client.
+- **Only your own commits count.** The author email must match exactly. By default the `user.email` of each
+  repo is used (set `authors` to change that); a repo where it is unknown is skipped with a warning.
+- Only commits whose time lies inside an entry of the listed categories are used; all others are ignored.
+- The entry is divided into 15-minute slots. Each used commit gets the same number of slots, leftover slots go
+  to the newest commits first, and with more commits than slots only the newest ones that fit are used.
+- The ticket number comes from the commit message, otherwise from the branch you were on at that time
+  (from the git reflog of that clone). Slots are added up per ticket, and each ticket becomes its own booking.
+- `note_format` takes `{ticket}`, `{branch}` (branch name without prefix and without the leading ticket number,
+  dashes as spaces: `feature/123-new-slider` -> `new slider`; empty on main/master/develop), `{commits}` (commit
+  subjects, without the ticket number) and `{note}` (the original note). The ticket number is always included in the description, even if the format leaves `{ticket}` out.
+- Ticket numbers are found in the commit message, then in the branch name (via `ticket_pattern`), then as a plain
+  number right after the branch prefix: `feature/123-new-slider` -> `123`, `fix/124-error-fixes` -> `124`
+  (`branch_number_pattern` changes that).
+- A bare number gets `ticket_prefix` put in front, so Teambox receives `ABC-123`. The prefix depends on the
+  client tag of the Timeular entry, so each client can have its own ticket format:
+  `"ticket_prefix": { "Acme": "ACME", "Beta": "BETA", "*": "ABC" }` (`"*"` is the fallback; a plain string
+  `"ticket_prefix": "ABC"` applies to all clients; a trailing dash is added if missing).
+- If git produced a description, it is used as is, without the activity label ("Coding:"). The label only
+  appears when no git description could be generated.
+- Without a ticket, commits on the same branch are grouped into one booking and described by the branch name without prefix, dashes and underscores turned into spaces:
+  `feature/new-slider` -> `Coding: new slider` (`branch_format`, default `{branch}`; also takes `{commits}` and `{note}`).
+  Commits on `main`/`master`/`develop` have no topic and are grouped together with their commit subjects. The result replaces the note, so `description_format` still adds the label in front.
+- Entries without matching commits are booked as they are. Pushing a day again replaces earlier bookings.
+  Attendance is always based on the original entries.
+- Running with `--no-enrich` on a day that was pushed with git details books the plain entries instead and
+  removes the split ones.
+
+Write your own enricher the same way as a source: an `enrichers/yourname.mjs` exporting
+`async function enrich({ entries, day, tz, from, to, settings, args, helpers })` that returns entries in the
+common shape (it may replace one entry by several, each with a stable, distinct `id`).
+
 ## Files
 
 - `sync.mjs` core script, `sources/` input plug-ins, `config.json` your settings (from `config.example.json`)
 - `sent.json` what was booked (keep it with the script), `sync.log` output of scheduled runs
 - `run-sync.cmd` launcher for Windows Task Scheduler; secrets in environment variables or `.env`
+
+## Tests
+
+The tests need nothing but Node (no packages, no token, no network). Run all of them from this folder:
+
+    node --test
+
+Run a single file, or only the tests whose name contains a word:
+
+    node --test tests/git.test.mjs
+    node --test --test-name-pattern="ticket"
+
+What is covered:
+- `payload.test.mjs`: client tag -> project, activity -> phase, labels, defaults and per-project fields, 15-minute rounding, skip rules, fallback project, no closing property.
+- `attendance.test.mjs`: work/pause periods, the 30-minute minimum break, rounding.
+- `dates.test.mjs`: `today`, `yesterday`, `this week`, `last week`.
+- `csv.test.mjs`: the CSV source (columns, date formats, durations, stable ids, bad rows).
+- `git.test.mjs`: the git enricher, using throw-away git repos with fixed commit dates (tickets, branches, prefixes per client, own commits only, slots).
+- `e2e.test.mjs`: runs `sync.mjs` against a fake Teambox server on localhost: create, update, delete, closed days, hand-filled attendance, `--dry-run`.
+
+The git tests need `git` on the PATH. Nothing touches your real Teambox, Timeular or repositories.

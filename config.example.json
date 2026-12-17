@@ -29,7 +29,7 @@
     "gaps_count_as_break": true
   },
   "defaults": {
-    "employee": 123,
+    "employee": 721,
     "service": 6,
     "employeeFunction": 6,
     "level": 6,
@@ -59,7 +59,7 @@
   },
   "projects": {
     "Acme": {
-      "project": 123,
+      "project": 369,
       "phases": {
         "Appointments": "Abstimmungen",
         "*": "Technische Umsetzung"
@@ -88,5 +88,27 @@
         "*": "Weiterbildung"
       }
     }
-  }
+  },
+  "enrich": [
+    {
+      "type": "git",
+      "activities": [
+        "Coding"
+      ],
+      "repos": [
+        {
+          "path": "C:\\dev\\acme-api",
+          "tag": "Acme"
+        },
+        {
+          "path": "C:\\dev\\beta-web",
+          "tag": "Beta"
+        }
+      ],
+      "ticket_pattern": "[A-Z][A-Z0-9]+-\\d+",
+      "note_format": "{ticket} {commits}",
+      "ticket_prefix": { "Acme": "ACME", "Beta": "BETA", "*": "ABC" },
+      "max_commits": 5
+    }
+  ]
 }

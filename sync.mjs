@@ -289,10 +289,12 @@ export function buildPayload(entry, cfg, tz, ctx) {
   const label = lookup(labels, activity) ?? lookup(cfg.labels, activity) ?? activity;
   const fmt = cfg.description_format ?? "{label}: {note}";
   // an empty label ("Internal": "") leaves the label out and uses just the note
-  const description = (label === "" ? note : note ? fmt.replace("{label}", label).replace("{note}", note) : label).trim()
+  // git-enriched entries carry their own full description (ticket, branch, commits): no activity label
+  const description = (label === "" || (entry._noLabel && note) ? note : note ? fmt.replace("{label}", label).replace("{note}", note) : label).trim()
     || label || activity;
 
   return {
+    info: entry._info ? `${target.info}; ${entry._info}` : target.info,
     payload: {
       ...(cfg.defaults ?? {}),
       ...ids,
@@ -301,7 +303,6 @@ export function buildPayload(entry, cfg, tz, ctx) {
       hours: roundedHours(entry, cfg),
       description,
     },
-    info,
   };
 }
 
@@ -527,7 +528,7 @@ function zonedToUtc(ymd, h, mi, sec, tz) {
   return new Date(guess - zoneOffsetMs(new Date(first), tz));
 }
 
-const HELPERS = { http, die, needEnv, pad, fmtTs, parseTs, zonedToUtc, startOfDayUtc, nextYmd, ymdInZone };
+export const HELPERS = { http, die, needEnv, pad, fmtTs, parseTs, zonedToUtc, startOfDayUtc, nextYmd, ymdInZone };
 
 async function makeSource(cfg, args) {
   if (cfg.timeular_base_url) {
@@ -566,6 +567,56 @@ async function makeSource(cfg, args) {
   };
 }
 
+// ===================================================================================
+// Enrichers: optional steps that add detail to the entries after they were read (e.g. from git).
+// Listed in config.json as  "enrich": [ { "type": "git", ... } ]  and loaded from the
+// "enrichers" folder (or { "type": "module", "path": "./x.mjs" }). An enricher exports
+//   async function enrich({ entries, day, tz, from, to, settings, args, helpers })  -> entries
+// and returns entries in the same common shape (it may replace one entry by several, with
+// distinct stable ids). Rule: all of its settings live inside its own block ("settings").
+// Attendance is always calculated from the ORIGINAL entries, never from enriched ones.
+// ===================================================================================
+
+// normalised client tag of an entry (the key under "projects" that its tags select), if any
+function clientOf(entry, cfg) {
+  const keys = new Set(Object.keys(cfg.projects ?? {}).map(norm));
+  for (const t of entry.note?.tags ?? []) {
+    for (const k of [norm(t.label), norm(t.key)]) if (keys.has(k)) return k;
+  }
+  return undefined;
+}
+
+async function enrichEntries(entries, { day, tz, cfg, args }) {
+  if (args.noEnrich || !Array.isArray(cfg.enrich)) return entries;
+  const from = startOfDayUtc(day, tz);
+  const to = startOfDayUtc(nextYmd(day), tz);
+  let out = entries;
+  for (const block of cfg.enrich) {
+    if (block.enabled === false) continue;
+    const type = String(block.type ?? "").toLowerCase();
+    let file;
+    if (type === "module") {
+      if (!block.path) die('enricher type "module" needs "path" (a .mjs file, relative to sync.mjs)');
+      file = resolve(HERE, block.path);
+    } else {
+      const dir = join(HERE, "enrichers");
+      file = join(dir, `${type}.mjs`);
+      if (!/^[a-z0-9_-]+$/.test(type) || !existsSync(file)) {
+        const known = existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith(".mjs")).map((f) => f.slice(0, -4)) : [];
+        die(`Unknown enricher "${block.type}". Available in the enrichers folder: ${known.join(", ") || "none"}`);
+      }
+    }
+    if (!existsSync(file)) die(`Enricher file not found: ${file}`);
+    const mod = await import(pathToFileURL(file).href);
+    if (typeof mod.enrich !== "function") die(`${file} must export an async function enrich()`);
+    out = (await mod.enrich({
+      entries: out, day, tz, from, to, settings: block, args,
+      helpers: { ...HELPERS, clientOf: (e) => clientOf(e, cfg) },
+    })) ?? out;
+  }
+  return out;
+}
+
 const HELP = `Time entries -> Teambox sync
 
 Usage:
@@ -573,6 +624,7 @@ Usage:
 
 What it does (for one day, default: today):
   - reads your time entries from the configured source (a CSV file by default)
+  - optionally enriches them ("enrich" in config.json), e.g. with ticket numbers from git
   - books each entry as a Teambox time entry (rounded to the configured steps);
     the client tag picks the project, the activity picks the phase (see config.json)
   - books the day's attendance (work and pause periods, minimum break added);
@@ -592,6 +644,7 @@ Options:
   --overwrite-attendance  Also replace attendance periods that were NOT written by this script
                         (periods this script wrote earlier are always updated)
   --no-delete           Do not delete Teambox entries whose source entry is gone
+  --no-enrich           Skip the enrichers listed under "enrich" in config.json (e.g. git details)
   --list-activities     Print the activity (category) names of your source, for config.json, and exit
   --file FILE           Input file for the csv source (overrides source.file in config.json)
   --config FILE         Use another config file (default: config.json next to sync.mjs)
@@ -626,6 +679,7 @@ function parseArgs(argv) {
     else if (k === "--overwrite-attendance") a.overwriteAttendance = true;
     else if (k === "--no-delete") a.noDelete = true;
     else if (k === "--file") a.file = argv[++i];
+    else if (k === "--no-enrich") a.noEnrich = true;
     else if (k === "--date") a.date = argv[++i];
     else if (k === "--limit") a.limit = Number(argv[++i]);
     else if (k === "--config") a.config = argv[++i];
@@ -677,6 +731,10 @@ async function runDay(day, { args, cfg, tz, sent, src }) {
     return;
   }
 
+  // entries to book: the original ones, or what the enrichers made of them (e.g. split per ticket)
+  const bookEntries = await enrichEntries(entries, { day, tz, cfg, args });
+  bookEntries.sort((a, b) => a.duration.startedAt.localeCompare(b.duration.startedAt));
+
   const save = () => writeFileSync(args.state, JSON.stringify(sent, null, 2));
   const stats = { created: 0, updated: 0, deleted: 0, unchanged: 0 };
   let actions = 0;
@@ -684,7 +742,7 @@ async function runDay(day, { args, cfg, tz, sent, src }) {
 
   entries.sort((a, b) => a.duration.startedAt.localeCompare(b.duration.startedAt));
   const seen = new Set(); // source entries that still exist and should stay booked
-  for (const e of args.attendanceOnly ? [] : entries) {
+  for (const e of args.attendanceOnly ? [] : bookEntries) {
     const id = String(e.id);
     if (isBreak(e, cfg)) continue; // breaks only count towards attendance
     const { payload, problem, skipped: skipReason, info } = buildPayload(e, cfg, tz, ctx);
@@ -769,7 +827,7 @@ async function runDay(day, { args, cfg, tz, sent, src }) {
   if (!args.noAttendance) {
     const key = `attendance:${day}`;
     const { payload, problem, summary, worked } = buildAttendance(entries, cfg, tz, day);
-    warnIfDifferent(entries, cfg, tz, worked, ctx);
+    warnIfDifferent(bookEntries, cfg, tz, worked, ctx);
     if (problem) {
       console.log(`Attendance ${day}: skipped, ${problem}`);
     } else if (sent[key] && stable(sent[key].payload) === stable(payload)) {
