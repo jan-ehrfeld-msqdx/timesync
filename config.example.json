@@ -1,0 +1,92 @@
+{
+  "source": {
+    "type": "csv",
+    "file": "export.csv",
+    "date_format": "YYYY-MM-DD",
+    "columns": {
+      "activity": "Category",
+      "note": "Description",
+      "tags": "Tags",
+      "start_date": "Start date",
+      "start_time": "Start time",
+      "end_date": "End date",
+      "end_time": "End time"
+    }
+  },
+  "teambox_base_url": "https://YOURCOMPANY.teambox.eu",
+  "timezone": "Europe/Berlin",
+  "round_to_hours": 0.25,
+  "warn_difference_hours": 0.25,
+  "attendance": {
+    "enabled": true,
+    "round_minutes": 15,
+    "min_pause_minutes": 10,
+    "break_activity_names": [
+      "break"
+    ],
+    "minimum_break_minutes": 30,
+    "default_break_start": "12:00",
+    "gaps_count_as_break": true
+  },
+  "defaults": {
+    "employee": 123,
+    "service": 6,
+    "employeeFunction": 6,
+    "level": 6,
+    "rate": 38,
+    "pending": false,
+    "subsidiary": 1
+  },
+  "description_format": "{label}: {note}",
+  "skip_activities": {
+    "Internal": {
+      "unless_tags": [
+        "empowerment"
+      ]
+    }
+  },
+  "labels": {
+    "Appointments": "Termin",
+    "Maintenance": "Wartung",
+    "Internal": ""
+  },
+  "fallback": {
+    "project": 18,
+    "phase": 305,
+    "labels": {
+      "Appointments": "Termin intern"
+    }
+  },
+  "projects": {
+    "Acme": {
+      "project": 123,
+      "phases": {
+        "Appointments": "Abstimmungen",
+        "*": "Technische Umsetzung"
+      },
+      "labels": {
+        "Appointments": "Abstimmung",
+        "Maintenance": "Wartung & Pflege"
+      }
+    },
+    "Beta": {
+      "project": 412,
+      "phases": {
+        "Appointments": "Meetings",
+        "*": "Entwicklung"
+      },
+      "fields": {
+        "rate": 45
+      },
+      "labels": {
+        "Appointments": "Meeting"
+      }
+    },
+    "Empowerment": {
+      "project": 500,
+      "phases": {
+        "*": "Weiterbildung"
+      }
+    }
+  }
+}
