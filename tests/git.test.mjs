@@ -29,7 +29,17 @@ test("ticket from the branch name (pattern) and from a bare number with ticket_p
   r.branch("08:35", "fix/124-error-fixes");
   r.commit("08:40", "Handle null");
   const out = await run([coding()], { ticket_prefix: "ABC", repos: [{ path: r.dir }] });
-  assert.deepEqual(out.map((o) => o.note.text), ["ABC-7 Add form", "ABC-124 Handle null"]);
+  assert.deepEqual(out.map((o) => o.note.text), ["ABC-7 Add form", "Fix: ABC-124 Handle null"]);
+});
+
+test("branch type: staging -> Konfiguration, release/x -> Release x", async () => {
+  const r = makeRepo();
+  r.branch("08:05", "staging");
+  r.commit("08:10", "Tweak settings");
+  r.branch("08:35", "release/1.0.0");
+  r.commit("08:40", "Bump");
+  const out = await run([coding()], { repos: [{ path: r.dir }] });
+  assert.deepEqual(out.map((o) => o.note.text), ["Konfiguration: Tweak settings", "Release 1.0.0: Bump"]);
 });
 
 test("the ticket prefix depends on the client tag; '*' is the fallback; no prefix keeps the bare number", async () => {

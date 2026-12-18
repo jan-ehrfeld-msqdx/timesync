@@ -113,6 +113,8 @@ How it works:
 - Without a ticket, commits on the same branch are grouped into one booking and described by the branch name without prefix, dashes and underscores turned into spaces:
   `feature/new-slider` -> `Coding: new slider` (`branch_format`, default `{branch}`; also takes `{commits}` and `{note}`).
   Commits on `main`/`master`/`develop` have no topic and are grouped together with their commit subjects. The result replaces the note, so `description_format` still adds the label in front.
+- The branch type is added in front of the description: `main`/`master`/`staging`/`dev`/`develop` -> `Konfiguration`,
+  `fix/`/`bugfix/`/`bug/` -> `Fix`, `release/1.0.0` -> `Release 1.0.0` (e.g. `Fix: ABC-12 handle null`).
 - Entries without matching commits are booked as they are. Pushing a day again replaces earlier bookings.
   Attendance is always based on the original entries.
 - Running with `--no-enrich` on a day that was pushed with git details books the plain entries instead and

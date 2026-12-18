@@ -77,7 +77,16 @@ function branchAt(events, timeMs) {
   return /^[0-9a-f]{7,40}$/.test(current) ? undefined : current; // detached HEAD: no branch
 }
 
-const NO_TOPIC = new Set(['', 'main', 'master', 'develop', 'dev', 'trunk', 'head']);
+const NO_TOPIC = new Set(['', 'main', 'master', 'staging', 'develop', 'dev', 'development', 'trunk', 'head']);
+
+// work type derived from the branch: main/master/staging/dev* -> Konfiguration, fix/bugfix/bug/ -> Fix, release/1.0.0 -> Release 1.0.0
+function kindOf(branch) {
+  const b = String(branch ?? "").trim();
+  if (/^(main|master|staging|dev|develop|development|dev[-_/].*)$/i.test(b)) return "Konfiguration";
+  if (/^(fix|bugfix|bug)\//i.test(b)) return "Fix";
+  const rel = b.match(/^release\/(.+)$/i);
+  return rel ? `Release ${rel[1]}` : "";
+}
 
 function loadCommits(settings, from, to) {
   const timeIndex = settings.time_field === "committer" ? 2 : 1;
@@ -117,11 +126,14 @@ function loadCommits(settings, from, to) {
       // a bare number from the branch (feature/123-x); the prefix depends on the client, so it is added per entry
       const bare = ticket ? "" : branch.match(numRe)?.[1] ?? "";
       // no ticket: the branch topic groups the commits (feature/slider -> "slider"); main/master/develop have none
-      const topic = ticket || bare || NO_TOPIC.has(lc(branch)) ? "" : branch.replace(/^(?:[^/]+\/)+/, "").replace(/[-_]+/g, " ").trim();
+      const kind = kindOf(branch);
+      const isRelease = kind.startsWith("Release ");
+      const noName = NO_TOPIC.has(lc(branch)) || isRelease; // the release number is already part of the kind
+      const topic = ticket || bare || noName ? "" : branch.replace(/^(?:[^/]+\/)+/, "").replace(/[-_]+/g, " ").trim();
       // {branch} placeholder: branch name without prefix and without a leading ticket/number, dashes as spaces
-      const branchText = NO_TOPIC.has(lc(branch)) ? "" : branch.replace(/^(?:[^/]+\/)+/, "")
+      const branchText = noName ? "" : branch.replace(/^(?:[^/]+\/)+/, "")
         .replace(new RegExp(`^(?:${re.source}|\\d+)[-_\\s]*`), "").replace(/[-_]+/g, " ").trim();
-      commits.push({ hash, time, subject, ticket, bare, topic, branchText, tag: repo.tag, repo: repo.path });
+      commits.push({ hash, time, subject, ticket, bare, topic, branchText, kind, tag: repo.tag, repo: repo.path });
     }
   }
   return commits;
@@ -184,7 +196,7 @@ export async function enrich(ctx) {
 
     const groups = new Map();
     for (const c of used) {
-      const key = c.ticket || (c.topic ? `topic:${c.topic}` : "");
+      const key = c.ticket || (c.topic ? `topic:${c.topic}` : c.kind ? `kind:${c.kind}` : "");
       const g = groups.get(key) ?? { ticket: c.ticket, topic: c.topic, slots: 0, commits: [], first: Infinity };
       g.slots += c.slots;
       g.commits.push(c);
@@ -206,10 +218,12 @@ export async function enrich(ctx) {
       let text = render(!g.ticket && g.topic ? (settings.branch_format ?? "{branch}") : format, vals);
       // the ticket number always ends up in the description, even if note_format leaves {ticket} out
       if (g.ticket && !text.includes(g.ticket)) text = `${g.ticket} ${text}`.trim();
+      const kinds = [...new Set(chrono.map((c) => c.kind).filter(Boolean))].join(", ");
+      if (kinds && !text.includes(kinds)) text = `${kinds}: ${text}`.replace(/:\s*$/, "");
       const end = cursor + g.slots * slotMs;
       out.push({
         ...entry,
-        id: `${entry.id}#${g.ticket || g.topic || "none"}`,
+        id: `${entry.id}#${g.ticket || g.topic || g.commits[0].kind || "none"}`,
         duration: { startedAt: H.fmtTs(new Date(cursor)), stoppedAt: H.fmtTs(new Date(end)) },
         note: { ...(entry.note ?? {}), text },
         _noLabel: !!text, // the git description replaces the "Coding:" label
