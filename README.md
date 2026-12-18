@@ -7,11 +7,11 @@ attendance) and can be run every day. Run `node sync.mjs --help` for all options
 
 Choose the input with `"source"` in `config.json`:
 
-| source | what it reads |
-|---|---|
-| `{ "type": "csv", ... }` (default) | a CSV export (from any tool that can export CSV, or Excel) |
-| `"yourname"` / `{ "type": "yourname" }` | `sources/yourname.mjs`, a plug-in from the sources folder |
-| `{ "type": "module", "path": "./x.mjs" }` | a plug-in file anywhere |
+| source                                    | what it reads                                              |
+| ----------------------------------------- | ---------------------------------------------------------- |
+| `{ "type": "csv", ... }` (default)        | a CSV export (from any tool that can export CSV, or Excel) |
+| `"yourname"` / `{ "type": "yourname" }`   | `sources/yourname.mjs`, a plug-in from the sources folder  |
+| `{ "type": "module", "path": "./x.mjs" }` | a plug-in file anywhere                                    |
 
 Each plug-in file documents its own settings in the comment at the top of the file.
 
@@ -21,6 +21,7 @@ of an API, the file, or column names. Plug-ins read nothing else from `config.js
 ```json
 "source": { "type": "myapi", "base_url": "https://api.example.com/v1" }
 ```
+
 Credentials are the exception: they never go into the config, but into environment variables or `.env`.
 
 The **category** of an entry selects the phase and the label, its **tags** select the project
@@ -55,18 +56,36 @@ therefore counts as a new entry and replaces the old booking when you push the d
 Create `sources/mysource.mjs` and use `"source": "mysource"`:
 
 ```js
-export async function fetchEntries({ day, tz, from, to, source, args, helpers }) {
+export async function fetchEntries({
+  day,
+  tz,
+  from,
+  to,
+  source,
+  args,
+  helpers,
+}) {
   // from/to: UTC Date objects for the start and end of `day` in `tz`; `source` is your config block
   // (e.g. source.base_url). Read every setting from there, nothing from the rest of config.json
-  return [{
-    id: "unique-and-stable-id",
-    activity: { name: "Development" },                       // category
-    duration: { startedAt: "2026-12-16T07:00:00.000",        // UTC, no "Z"
-                stoppedAt: "2026-12-16T09:00:00.000" },
-    note: { text: "what I did", tags: [{ id: 1, key: "acme", label: "Acme" }], mentions: [] },
-  }];
+  return [
+    {
+      id: "unique-and-stable-id",
+      activity: { name: "Development" }, // category
+      duration: {
+        startedAt: "2026-12-16T07:00:00.000", // UTC, no "Z"
+        stoppedAt: "2026-12-16T09:00:00.000",
+      },
+      note: {
+        text: "what I did",
+        tags: [{ id: 1, key: "acme", label: "Acme" }],
+        mentions: [],
+      },
+    },
+  ];
 }
-export async function listActivities({ source, tz, args, helpers }) { return ["Development"]; } // optional
+export async function listActivities({ source, tz, args, helpers }) {
+  return ["Development"];
+} // optional
 ```
 
 `helpers` offers `http`, `die`, `needEnv`, `fmtTs`, `parseTs`, `zonedToUtc`, `pad` and a few more
@@ -89,6 +108,7 @@ The built-in one is `git` (`enrichers/git.mjs`, the settings are documented at t
 ```
 
 How it works:
+
 - List every repo you work in once, with the client tag it belongs to. The same entry can contain commits
   from several repos; commits of a repo only count for entries of its own client.
 - **Only your own commits count.** The author email must match exactly. By default the `user.email` of each
@@ -124,6 +144,27 @@ Write your own enricher the same way as a source: an `enrichers/yourname.mjs` ex
 `async function enrich({ entries, day, tz, from, to, settings, args, helpers })` that returns entries in the
 common shape (it may replace one entry by several, each with a stable, distinct `id`).
 
+## Scheduling (Windows Task Scheduler)
+
+Register one task with several daily triggers (12:00, 14:00, 16:00, 18:00, 19:00). Run in PowerShell from this
+folder (no admin needed):
+
+```powershell
+$script   = Join-Path (Get-Location) "run-sync.cmd"
+$action   = New-ScheduledTaskAction -Execute $script -WorkingDirectory (Split-Path $script)
+$triggers = "12:00","14:00","16:00","18:00","19:00" | ForEach-Object { New-ScheduledTaskTrigger -Daily -At $_ }
+$settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew `
+            -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+
+Register-ScheduledTask -TaskName "TimeSync" -Action $action -Trigger $triggers -Settings $settings `
+  -Description "Runs timesync run-sync.cmd" -Force
+```
+
+- `-StartWhenAvailable` runs missed slots only once after the machine is back (e.g. after a vacation), not once per missed run.
+- The task runs as the current user while logged in; a console window appears briefly on each run.
+- Check: `Get-ScheduledTask -TaskName TimeSync | Get-ScheduledTaskInfo`; test: `Start-ScheduledTask -TaskName TimeSync`;
+  remove: `Unregister-ScheduledTask -TaskName TimeSync -Confirm:$false`.
+
 ## Files
 
 - `sync.mjs` core script, `sources/` input plug-ins, `config.json` your settings (from `config.example.json`)
@@ -142,6 +183,7 @@ Run a single file, or only the tests whose name contains a word:
     node --test --test-name-pattern="ticket"
 
 What is covered:
+
 - `payload.test.mjs`: client tag -> project, activity -> phase, labels, defaults and per-project fields, 15-minute rounding, skip rules, fallback project, no closing property.
 - `attendance.test.mjs`: work/pause periods, the 30-minute minimum break, rounding.
 - `dates.test.mjs`: `today`, `yesterday`, `this week`, `last week`.
