@@ -326,10 +326,12 @@ const isBreak = (e, cfg) =>
  * - entries of a break activity ("break") are pauses
  * - gaps >= min_pause_minutes between entries are pauses too
  * - the day always books at least minimum_break_minutes of break: if less is there,
- *   the shortfall is added as pause time and the rest of the day moves later
- *   (so worked hours stay the same and total attendance grows by the shortfall)
+ *   the shortfall is added as pause time and the day starts earlier by that amount
+ *   (worked hours and the end of the day stay the same)
+ * - minWorkedHours (sum of the bookings): if the worked time is less, the last work block is extended
+ *   (or a work block appended) so attendance is never below the booked hours
  */
-export function buildAttendance(entries, cfg, tz, ymd) {
+export function buildAttendance(entries, cfg, tz, ymd, minWorkedHours = 0) {
   const att = cfg.attendance;
   if (!att?.enabled) return { problem: "attendance disabled in config" };
   const MIN = 60000;
@@ -382,28 +384,52 @@ export function buildAttendance(entries, cfg, tz, ymd) {
     .filter((b) => b.pause && (gapsCount || b.explicit))
     .reduce((n, b) => n + (b.t - b.s), 0);
   const shortfall = Math.max(0, requiredBreak - counted);
-  const shift = (from, by) => { for (let i = from; i < blocks.length; i++) { blocks[i].s += by; blocks[i].t += by; } };
+  // the added break time goes in front of the day: everything before the break moves earlier,
+  // everything after it keeps its time, so the day never ends later than the last entry
+  const shiftBefore = (to, by) => { for (let i = 0; i < to; i++) { blocks[i].s -= by; blocks[i].t -= by; } };
   if (shortfall > 0) {
     const pi = blocks.findIndex((b) => b.pause);
     if (pi >= 0) {
-      blocks[pi].t += shortfall;
-      shift(pi + 1, shortfall);
+      shiftBefore(pi, shortfall);
+      blocks[pi].s -= shortfall;
     } else {
       const [h, m] = (att.default_break_start ?? "12:00").split(":").map(Number);
       const at = dayStart + (h * 60 + m) * MIN;
       const wi = blocks.findIndex((b) => b.s < at && at < b.t);
       if (wi >= 0) {
         const w = blocks[wi];
+        shiftBefore(wi, shortfall);
         blocks.splice(wi, 1,
-          { s: w.s, t: at, pause: false },
-          { s: at, t: at + shortfall, pause: true },
-          { s: at + shortfall, t: w.t + shortfall, pause: false });
-        shift(wi + 3, shortfall);
+          { s: w.s - shortfall, t: at - shortfall, pause: false },
+          { s: at - shortfall, t: at, pause: true },
+          { s: at, t: w.t, pause: false });
       } else {
         const end = blocks[blocks.length - 1].t;
         blocks.push({ s: end, t: end + shortfall, pause: true });
       }
     }
+  }
+
+  // 3) attendance must never be less than the booked hours: extend the end of the day by the difference
+  const workedMs = () => blocks.filter((b) => !b.pause).reduce((n, b) => n + (b.t - b.s), 0);
+  const missing = Math.round(minWorkedHours * 3600000 - workedMs());
+  let extended = 0;
+  if (missing > MIN / 2) {
+    // add the time before the first block, so the day never runs past its real end
+    const first = blocks[0];
+    const room = Math.max(0, first.s - dayStart);
+    const before = Math.min(missing, room);
+    if (before > 0) {
+      if (first.pause) blocks.unshift({ s: first.s - before, t: first.s, pause: false });
+      else first.s -= before;
+    }
+    const rest = missing - before;
+    if (rest > 0) {
+      const last = blocks[blocks.length - 1];
+      if (last.pause) blocks.push({ s: last.t, t: last.t + rest, pause: false });
+      else last.t += rest;
+    }
+    extended = Math.round(missing / MIN);
   }
 
   const periods = blocks.map((b) => ({
@@ -417,13 +443,13 @@ export function buildAttendance(entries, cfg, tz, ymd) {
     payload: { employee: cfg.defaults?.employee, date: ymd, periods },
     worked,
     summary: `${Math.round(worked * 100) / 100}h worked, ${periods.length} periods` +
-      (added ? `, +${added} min break added` : ""),
+      (added ? `, +${added} min break added` : "") +
+      (extended ? `, +${extended} min work added to cover the bookings` : ""),
   };
 }
 
-// Compare booked project hours (rounded, mapped activities) with attendance worked hours
-function warnIfDifferent(entries, cfg, tz, worked, ctx) {
-  if (worked === undefined) return;
+// Booked project hours (rounded, mapped activities) and time of activities skipped on purpose
+function bookedTotals(entries, cfg, tz, ctx) {
   let booked = 0;
   let notTracked = 0; // time of activities skipped on purpose (skip_activities)
   for (const e of entries) {
@@ -432,6 +458,13 @@ function warnIfDifferent(entries, cfg, tz, worked, ctx) {
     if (payload) booked += payload.hours;
     else if (skipped) notTracked += roundedHours(e, cfg);
   }
+  return { booked, notTracked };
+}
+
+// Compare booked project hours with attendance worked hours
+function warnIfDifferent(totals, worked, cfg) {
+  if (worked === undefined) return;
+  const { booked, notTracked } = totals;
   const diff = Math.round((worked - notTracked - booked) * 100) / 100;
   const limit = cfg.warn_difference_hours ?? 0.25;
   if (Math.abs(diff) >= limit) {
@@ -826,8 +859,9 @@ async function runDay(day, { args, cfg, tz, sent, src }) {
   // Attendance: one record per day; pushing the day again replaces what this script wrote.
   if (!args.noAttendance) {
     const key = `attendance:${day}`;
-    const { payload, problem, summary, worked } = buildAttendance(entries, cfg, tz, day);
-    warnIfDifferent(bookEntries, cfg, tz, worked, ctx);
+    const totals = bookedTotals(bookEntries, cfg, tz, ctx);
+    const { payload, problem, summary, worked } = buildAttendance(entries, cfg, tz, day, totals.booked + totals.notTracked);
+    warnIfDifferent(totals, worked, cfg);
     if (problem) {
       console.log(`Attendance ${day}: skipped, ${problem}`);
     } else if (sent[key] && stable(sent[key].payload) === stable(payload)) {

@@ -6,9 +6,16 @@ import { TZ, baseConfig, entry } from "./common.mjs";
 const att = (entries, cfg = baseConfig()) => buildAttendance(entries, cfg, TZ, "2026-12-16");
 const periods = (r) => r.payload.periods.map((p) => `${p.start}-${p.end}${p.isPause ? " pause" : ""}`);
 
-test("no break tracked: 30 minutes are added at 12:00 and the rest of the day shifts", () => {
+test("attendance is extended when the bookings add up to more than the worked time", () => {
+  const r = buildAttendance([entry("1", "Coding", "08:00", "10:00")], baseConfig(), TZ, "2026-12-16", 2.25);
+  assert.equal(r.worked, 2.25);
+  assert.equal(r.payload.periods[0].start, "7:45", "the extra time goes before the first start");
+  assert.match(r.summary, /\+15 min work added/);
+});
+
+test("no break tracked: 30 minutes are added before 12:00 and the day starts earlier", () => {
   const r = att([entry("1", "Coding", "08:00", "16:00")]);
-  assert.deepEqual(periods(r), ["8:00-12:00", "12:00-12:30 pause", "12:30-16:30"].map((s) => s.replace(/^(\d):/, "$1:")).map((s) => s));
+  assert.deepEqual(periods(r), ["7:30-11:30", "11:30-12:00 pause", "12:00-16:00"]);
   assert.equal(r.worked, 8);
 });
 
