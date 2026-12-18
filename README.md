@@ -92,6 +92,54 @@ export async function listActivities({ source, tz, args, helpers }) {
 (see `sync.mjs`). The `id` must stay the same for the same entry between runs, because it is how
 the script finds what it booked earlier.
 
+## Projects, phases and defaults (`config.json`)
+
+This part of the config is the same for every source. It decides where an entry is booked in Teambox.
+
+```json
+"defaults": { "employee": 123, "service": 6, "rate": 38 },
+"fallback": { "project": 345, "phase": 567, "fields": { "rate": 12 } },
+"projects": {
+  "acme": {
+    "project": 789,
+    "phases": { "Appointments": "Abstimmungen", "*": "Technische Umsetzung" },
+    "labels": { "Appointments": "Abstimmung" },
+    "fields": { "rate": 45 }
+  }
+}
+```
+
+- **`projects`**: the key is the client tag (case-insensitive). An entry is booked on the project of the first
+  of its tags that matches a key.
+  - `project`: the Teambox project id (see below).
+  - `phases`: category -> phase. The value is the phase **name** (looked up among the active phases of the
+    project in Teambox) or a phase id number. `"*"` is used for every category without its own rule; without
+    a matching rule or `"*"` the entry is reported as a problem and not booked.
+  - `labels` (optional): replaces the category text in the description for this client (`"Internal": ""`
+    leaves the label out). Falls back to the top-level `labels`.
+  - `fields` (optional): extra values sent with every booking of this client, e.g. a different `rate`.
+- **`fallback`**: used when no tag matches any client. Needs a fixed `project` and `phase` id (no names).
+- **`defaults`**: values sent with every booking; `fields` of a project (or of the fallback) override them.
+  - `employee`: your user id in Teambox (`userid` in the Teambox result below)
+  - `service`: the service/function (`functionid` in the result)
+  - `rate`: the rate id (`rateid` in the result), usually different per project, so set it in that project's `fields`
+
+### Finding the ids
+
+Open Teambox in the browser, go to a day that is **not closed** and click an entry that is already booked.
+Open the browser developer tools (F12 -> Network) and look at the last `plannedexpenditure.json` response.
+It contains:
+
+| key in the result | meaning        | use in config                                  |
+| ----------------- | -------------- | ---------------------------------------------- |
+| `jobid`           | project id     | `projects.<client>.project`                    |
+| `rateid` / `rate` | rate id        | `rate` in `defaults` or the project's `fields` |
+| `userid`          | employee (you) | `defaults.employee`                            |
+| `functionid`      | service        | `defaults.service`                             |
+
+To find the ids of a new client, book one entry for that client by hand in Teambox first, then read the
+values from the request as described. Phases need no id: use their name in `phases`.
+
 ## Enrichers (ticket numbers and details from git)
 
 An enricher adds detail to the entries after they were read. Switch them on with an `enrich` list in

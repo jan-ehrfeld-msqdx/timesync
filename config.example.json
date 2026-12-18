@@ -29,12 +29,9 @@
     "gaps_count_as_break": true
   },
   "defaults": {
-    "employee": 721,
+    "employee": 123,
     "service": 6,
-    "employeeFunction": 6,
-    "level": 6,
     "rate": 38,
-    "pending": false,
     "subsidiary": 1
   },
   "description_format": "{label}: {note}",
@@ -59,7 +56,7 @@
   },
   "projects": {
     "Acme": {
-      "project": 369,
+      "project": 123,
       "phases": {
         "Appointments": "Abstimmungen",
         "*": "Technische Umsetzung"
@@ -107,7 +104,11 @@
       ],
       "ticket_pattern": "[A-Z][A-Z0-9]+-\\d+",
       "note_format": "{ticket} {commits}",
-      "ticket_prefix": { "Acme": "ACME", "Beta": "BETA", "*": "ABC" },
+      "ticket_prefix": {
+        "Acme": "ACME",
+        "Beta": "BETA",
+        "*": "ABC"
+      },
       "max_commits": 5
     }
   ]
