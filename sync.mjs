@@ -383,7 +383,7 @@ export function buildAttendance(entries, cfg, tz, ymd, minWorkedHours = 0) {
   const counted = blocks
     .filter((b) => b.pause && (gapsCount || b.explicit))
     .reduce((n, b) => n + (b.t - b.s), 0);
-  const shortfall = Math.max(0, requiredBreak - counted);
+  let shortfall = Math.max(0, requiredBreak - counted);
   // the added break time goes in front of the day: everything before the break moves earlier,
   // everything after it keeps its time, so the day never ends later than the last entry
   const shiftBefore = (to, by) => { for (let i = 0; i < to; i++) { blocks[i].s -= by; blocks[i].t -= by; } };
@@ -396,7 +396,11 @@ export function buildAttendance(entries, cfg, tz, ymd, minWorkedHours = 0) {
       const [h, m] = (att.default_break_start ?? "12:00").split(":").map(Number);
       const at = dayStart + (h * 60 + m) * MIN;
       const wi = blocks.findIndex((b) => b.s < at && at < b.t);
-      if (wi >= 0) {
+      // a day that is still running before 13:00 gets no default break (it could end with the break)
+      const noBreakYet = blocks[blocks.length - 1].t < dayStart + 13 * 60 * MIN;
+      if (noBreakYet) {
+        shortfall = 0;
+      } else if (wi >= 0) {
         const w = blocks[wi];
         shiftBefore(wi, shortfall);
         blocks.splice(wi, 1,
