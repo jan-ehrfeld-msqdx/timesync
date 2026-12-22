@@ -1,4 +1,4 @@
-import test from "node:test";
+﻿import test from "node:test";
 import assert from "node:assert/strict";
 import { enrich } from "../enrichers/git.mjs";
 import { makeRepo, entry } from "./common.mjs";
@@ -29,7 +29,7 @@ test("ticket from the branch name (pattern) and from a bare number with ticket_p
   r.branch("08:35", "fix/124-error-fixes");
   r.commit("08:40", "Handle null");
   const out = await run([coding()], { ticket_prefix: "ABC", repos: [{ path: r.dir }] });
-  assert.deepEqual(out.map((o) => o.note.text), ["ABC-7 Add form", "Fix: ABC-124 Handle null"]);
+  assert.deepEqual(out.map((o) => o.note.text), ["ABC-7 Add form", "ABC-124 Handle null"]);
 });
 
 test("branch type: staging -> Konfiguration, release/x -> Release x", async () => {

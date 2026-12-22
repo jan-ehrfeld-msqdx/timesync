@@ -1,4 +1,4 @@
-// Enricher: add ticket numbers and commit details from your git repositories.
+﻿// Enricher: add ticket numbers and commit details from your git repositories.
 //
 // Config (all settings live in this block):
 //   "enrich": [ {
@@ -54,17 +54,28 @@ function authorsFor(repo, settings) {
 
 // branch checked out at a given time, from the HEAD reflog ("checkout: moving from A to B")
 function branchTimeline(repoPath) {
+  let remotes = [];
+  try { remotes = git(repoPath, ["remote"]).split(/\r?\n/).filter(Boolean); } catch { /* no remotes */ }
+  // a remote ref (origin/staging) is the same branch as the local one: drop the remote name
+  const local = (n) => { const r = remotes.find((x) => n.startsWith(`${x}/`)); return r ? n.slice(r.length + 1) : n; };
   let out = "";
   try { out = git(repoPath, ["reflog", "show", "--date=unix", "--format=%gd%x09%gs", "HEAD"]); } catch { return []; }
   const events = [];
+  const renames = [];
   for (const line of out.split(/\r?\n/)) {
     const [gd, gs] = line.split("\t");
     const t = gd?.match(/\{(\d+)\}/);
     const m = gs?.match(/^checkout: moving from (.+) to (.+)$/);
     if (t && m) events.push({ t: Number(t[1]) * 1000, from: m[1], to: m[2] });
+    const r = gs?.match(/^Branch: renamed refs\/heads\/(.+) to refs\/heads\/(.+)$/);
+    if (t && r) renames.push({ t: Number(t[1]) * 1000, from: r[1], to: r[2] });
   }
   // the reflog lists newest first; reverse it so that switches within the same second keep their order
-  return events.reverse().sort((a, b) => a.t - b.t);
+  renames.reverse().sort((a, b) => a.t - b.t);
+  // a renamed branch counts under its newest name, also for what happened before the rename
+  const current = (name, t) => renames.reduce((n, r) => (r.t >= t && r.from === n ? r.to : n), name);
+  return events.reverse().sort((a, b) => a.t - b.t)
+    .map((e) => ({ ...e, from: local(current(e.from, e.t)), to: local(current(e.to, e.t)) }));
 }
 
 function branchAt(events, timeMs) {
@@ -79,11 +90,10 @@ function branchAt(events, timeMs) {
 
 const NO_TOPIC = new Set(['', 'main', 'master', 'staging', 'develop', 'dev', 'development', 'trunk', 'head']);
 
-// work type derived from the branch: main/master/staging/dev* -> Konfiguration, fix/bugfix/bug/ -> Fix, release/1.0.0 -> Release 1.0.0
+// work type derived from the branch: main/master/staging/dev* -> Konfiguration, release/1.0.0 -> Release 1.0.0
 function kindOf(branch) {
   const b = String(branch ?? "").trim();
   if (/^(main|master|staging|dev|develop|development|dev[-_/].*)$/i.test(b)) return "Konfiguration";
-  if (/^(fix|bugfix|bug)\//i.test(b)) return "Fix";
   const rel = b.match(/^release\/(.+)$/i);
   return rel ? `Release ${rel[1]}` : "";
 }
@@ -101,8 +111,8 @@ function loadCommits(settings, from, to) {
     let out;
     try {
       // committer date is never earlier than the author date, so --since the start of the day is safe
-      const args = ["log", "--branches", "--remotes", `--since=${Math.floor(from.getTime() / 1000) - 3600}`,
-        "--format=%H%x09%at%x09%ct%x09%ae%x09%s"];
+      const args = ["log", "--source", "--branches", "--remotes", `--since=${Math.floor(from.getTime() / 1000) - 3600}`,
+        "--format=%H%x09%at%x09%ct%x09%ae%x09%S%x09%s"];
       if (!settings.include_merges) args.push("--no-merges");
       out = git(repo.path, args);
     } catch (e) {
@@ -112,31 +122,51 @@ function loadCommits(settings, from, to) {
     const timeline = branchTimeline(repo.path);
     for (const line of out.split(/\r?\n/)) {
       if (!line) continue;
-      const [hash, at, ct, email, ...rest] = line.split("\t");
+      const [hash, at, ct, email, source, ...rest] = line.split("\t");
       if (!authors.includes(lc(email))) continue; // only my own commits
       if (seen.has(hash)) continue;
       seen.add(hash);
       const time = Number([at, ct][timeIndex - 1]) * 1000;
       if (time < from.getTime() || time >= to.getTime()) continue;
       const subject = rest.join("\t");
-      const branch = branchAt(timeline, time) ?? "";
-      // ticket: pattern in the commit message, pattern in the branch name, or a plain number right after
-      // the branch prefix (feature/123-new-slider -> 123)
-      const ticket = subject.match(re)?.[0] ?? branch.match(re)?.[0] ?? "";
-      // a bare number from the branch (feature/123-x); the prefix depends on the client, so it is added per entry
-      const bare = ticket ? "" : branch.match(numRe)?.[1] ?? "";
-      // no ticket: the branch topic groups the commits (feature/slider -> "slider"); main/master/develop have none
-      const kind = kindOf(branch);
-      const isRelease = kind.startsWith("Release ");
-      const noName = NO_TOPIC.has(lc(branch)) || isRelease; // the release number is already part of the kind
-      const topic = ticket || bare || noName ? "" : branch.replace(/^(?:[^/]+\/)+/, "").replace(/[-_]+/g, " ").trim();
-      // {branch} placeholder: branch name without prefix and without a leading ticket/number, dashes as spaces
-      const branchText = noName ? "" : branch.replace(/^(?:[^/]+\/)+/, "")
-        .replace(new RegExp(`^(?:${re.source}|\\d+)[-_\\s]*`), "").replace(/[-_]+/g, " ").trim();
-      commits.push({ hash, time, subject, ticket, bare, topic, branchText, kind, tag: repo.tag, repo: repo.path });
+      // the branch checked out at that time (local); if the reflog knows nothing, a local branch containing
+      // the commit, and only then a remote one
+      const branch = branchAt(timeline, time) ?? sourceBranch(source);
+      commits.push({ hash, time, subject, ...describe(branch, subject), tag: repo.tag, repo: repo.path });
+    }
+    // checked-out branches without own commits (e.g. a review) still count as work on that branch
+    for (const e of timeline) {
+      if (e.t < from.getTime() || e.t >= to.getTime()) continue;
+      if (/^[0-9a-f]{7,40}$/.test(e.to) || NO_TOPIC.has(lc(e.to))) continue;
+      commits.push({ hash: `checkout:${repo.path}:${e.t}:${e.to}`, time: e.t, subject: "", checkout: true,
+        branch: e.to, ...describe(e.to, ""), tag: repo.tag, repo: repo.path });
     }
   }
   return commits;
+
+  // fallback when the reflog knows nothing: the ref the commit was reached through (local branches are
+  // listed before remote ones); remote name stripped; main/master etc. say nothing about the work
+  function sourceBranch(ref) {
+    const name = String(ref ?? "").replace(/^refs\/heads\//, "").replace(/^refs\/remotes\/[^/]+\//, "");
+    return NO_TOPIC.has(lc(name)) ? "" : name;
+  }
+
+  function describe(branch, subject) {
+    // ticket: pattern in the commit message, pattern in the branch name, or a plain number right after
+    // the branch prefix (feature/123-new-slider -> 123)
+    const ticket = subject.match(re)?.[0] ?? branch.match(re)?.[0] ?? "";
+    // a bare number from the branch (feature/123-x); the prefix depends on the client, so it is added per entry
+    const bare = ticket ? "" : branch.match(numRe)?.[1] ?? "";
+    // no ticket: the branch topic groups the commits (feature/slider -> "slider"); main/master/develop have none
+    const kind = kindOf(branch);
+    const isRelease = kind.startsWith("Release ");
+    const noName = NO_TOPIC.has(lc(branch)) || isRelease; // the release number is already part of the kind
+    const topic = ticket || bare || noName ? "" : branch.replace(/^(?:[^/]+\/)+/, "").replace(/[-_]+/g, " ").trim();
+    // {branch} placeholder: branch name without prefix and without a leading ticket/number, dashes as spaces
+    const branchText = noName ? "" : branch.replace(/^(?:[^/]+\/)+/, "")
+      .replace(new RegExp(`^(?:${re.source}|\\d+)[-_\\s]*`), "").replace(/[-_]+/g, " ").trim();
+    return { ticket, bare, topic, branchText, kind, branchName: branch };
+  }
 }
 
 const stripTicket = (subject, ticket) => {
@@ -180,11 +210,21 @@ export async function enrich(ctx) {
     const stop = H.parseTs(entry.duration.stoppedAt).getTime();
     const client = H.clientOf(entry);
     const prefix = prefixFor(settings, client);
-    const inside = commits
+    let inside = commits
       .map((c) => ({ ...c, ticket: c.ticket || (c.bare ? prefix + c.bare : "") }))
       .filter((c) => !claimed.has(c.hash) && c.time >= start && c.time <= stop &&
         (!c.tag || lc(c.tag).replace(/^#/, "") === client))
       .sort((a, b) => b.time - a.time); // newest first
+    // a checkout only counts for branches without commits in this entry (once per branch)
+    const committed = new Set(inside.filter((c) => !c.checkout).map((c) => `${c.repo}\n${c.branchName}`));
+    const seenCheckout = new Set();
+    inside = inside.filter((c) => {
+      if (!c.checkout) return true;
+      const key = `${c.repo}\n${c.branchName}`;
+      if (committed.has(key) || seenCheckout.has(key)) return false;
+      seenCheckout.add(key);
+      return true;
+    });
     if (!inside.length) { out.push(entry); continue; }
 
     const slots = Math.max(1, Math.round((stop - start) / slotMs));
@@ -210,7 +250,7 @@ export async function enrich(ctx) {
     let cursor = start;
     for (const g of [...groups.values()].sort((a, b) => a.first - b.first)) {
       const chrono = g.commits.sort((a, b) => a.time - b.time);
-      const subjects = [...new Set(chrono.map((c) => stripTicket(c.subject, g.ticket)))];
+      const subjects = [...new Set(chrono.filter((c) => c.subject).map((c) => stripTicket(c.subject, g.ticket)))];
       const shown = subjects.slice(0, maxCommits).join("; ") + (subjects.length > maxCommits ? ` (+${subjects.length - maxCommits} more)` : "");
       const branches = [...new Set(chrono.map((c) => c.branchText).filter(Boolean))].join(", ");
       const vals = { ticket: g.ticket, branch: branches, commits: shown, note: entry.note?.text ?? "" };

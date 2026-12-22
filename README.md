@@ -1,4 +1,4 @@
-# Time entries -> Teambox
+﻿# Time entries -> Teambox
 
 `sync.mjs` reads time entries from a **source**, books them in Teambox (time entries and
 attendance) and can be run every day. Run `node sync.mjs --help` for all options.
@@ -166,6 +166,13 @@ How it works:
   to the newest commits first, and with more commits than slots only the newest ones that fit are used.
 - The ticket number comes from the commit message, otherwise from the branch you were on at that time
   (from the git reflog of that clone). Slots are added up per ticket, and each ticket becomes its own booking.
+- The branch name is always the local one. A branch you renamed (`git branch -m`) counts under its new name, also
+  for commits made before the rename. Only if the reflog knows nothing (e.g. commits pulled in), the branch the
+  commit was reached through is used: local branches first, a remote branch (without `origin/`) only as last resort.
+  `main`, `master` etc. are never used for that.
+- Checking out a branch counts as work on it even without commits (e.g. a review): a checkout inside a time entry
+  becomes a booking with the branch's ticket/topic, unless you committed on that branch in the same entry.
+  Checkouts of `main`/`master`/`staging`/`dev`/`develop` and detached HEADs are ignored.
 - `note_format` takes `{ticket}`, `{branch}` (branch name without prefix and without the leading ticket number,
   dashes as spaces: `feature/123-new-slider` -> `new slider`; empty on main/master/develop), `{commits}` (commit
   subjects, without the ticket number) and `{note}` (the original note). The ticket number is always included in the description, even if the format leaves `{ticket}` out.
@@ -182,7 +189,7 @@ How it works:
   `feature/new-slider` -> `Coding: new slider` (`branch_format`, default `{branch}`; also takes `{commits}` and `{note}`).
   Commits on `main`/`master`/`develop` have no topic and are grouped together with their commit subjects. The result replaces the note, so `description_format` still adds the label in front.
 - The branch type is added in front of the description: `main`/`master`/`staging`/`dev`/`develop` -> `Konfiguration`,
-  `fix/`/`bugfix/`/`bug/` -> `Fix`, `release/1.0.0` -> `Release 1.0.0` (e.g. `Fix: ABC-12 handle null`).
+  `release/1.0.0` -> `Release 1.0.0` (e.g. `Konfiguration: tweak settings`). Other prefixes (`fix/`, `feature/`) never appear in\n  the description. A remote name in front (`origin/staging`) is dropped, so it behaves like the local branch.
 - Entries without matching commits are booked as they are. Pushing a day again replaces earlier bookings.
   Attendance is always based on the original entries.
 - Running with `--no-enrich` on a day that was pushed with git details books the plain entries instead and
