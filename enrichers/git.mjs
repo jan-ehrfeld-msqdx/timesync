@@ -98,12 +98,18 @@ function kindOf(branch) {
   return rel ? `Release ${rel[1]}` : "";
 }
 
+// branch currently checked out ("" when detached)
+function headBranch(repoPath) {
+  try { return git(repoPath, ["symbolic-ref", "--short", "-q", "HEAD"]).trim(); } catch { return ""; }
+}
+
 function loadCommits(settings, from, to) {
   const timeIndex = settings.time_field === "committer" ? 2 : 1;
   const re = new RegExp(settings.ticket_pattern ?? "[A-Z][A-Z0-9]+-\\d+");
   const numRe = new RegExp(settings.branch_number_pattern ?? "^(?:[^/]+/)?(\\d+)(?=[-_/]|$)");
   const seen = new Set();
   const commits = [];
+  commits.repos = [];
   for (const repo of settings.repos ?? []) {
     if (!repo.path || !existsSync(repo.path)) { console.log(`WARNING: git: repo path not found: ${repo.path}`); continue; }
     const authors = authorsFor(repo, settings);
@@ -141,6 +147,7 @@ function loadCommits(settings, from, to) {
       commits.push({ hash: `checkout:${repo.path}:${e.t}:${e.to}`, time: e.t, subject: "", checkout: true,
         branch: e.to, ...describe(e.to, ""), tag: repo.tag, repo: repo.path });
     }
+    commits.repos.push({ path: repo.path, tag: repo.tag, timeline, head: headBranch(repo.path), describe });
   }
   return commits;
 
@@ -225,6 +232,17 @@ export async function enrich(ctx) {
       seenCheckout.add(key);
       return true;
     });
+    if (!inside.length) {
+      // nothing happened in this entry: the branch that was checked out all along is the work (e.g. no commit yet)
+      for (const r of commits.repos) {
+        if (r.tag && lc(r.tag).replace(/^#/, "") !== client) continue;
+        const b = r.timeline.length ? branchAt(r.timeline, start) : r.head;
+        if (!b || NO_TOPIC.has(lc(b))) continue;
+        const c = { hash: `active:${r.path}:${start}:${b}`, time: start, subject: "", checkout: true, branchName: b,
+          ...r.describe(b, ""), tag: r.tag, repo: r.path };
+        inside.push({ ...c, ticket: c.ticket || (c.bare ? prefix + c.bare : "") });
+      }
+    }
     if (!inside.length) { out.push(entry); continue; }
 
     const slots = Math.max(1, Math.round((stop - start) / slotMs));

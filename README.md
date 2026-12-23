@@ -172,7 +172,7 @@ How it works:
   `main`, `master` etc. are never used for that.
 - Checking out a branch counts as work on it even without commits (e.g. a review): a checkout inside a time entry
   becomes a booking with the branch's ticket/topic, unless you committed on that branch in the same entry.
-  Checkouts of `main`/`master`/`staging`/`dev`/`develop` and detached HEADs are ignored.
+  A branch that was already checked out when the entry started counts too, if nothing else (commits or checkouts)\n  happened in the entry. Checkouts of `main`/`master`/`staging`/`dev`/`develop` and detached HEADs are ignored.
 - `note_format` takes `{ticket}`, `{branch}` (branch name without prefix and without the leading ticket number,
   dashes as spaces: `feature/123-new-slider` -> `new slider`; empty on main/master/develop), `{commits}` (commit
   subjects, without the ticket number) and `{note}` (the original note). The ticket number is always included in the description, even if the format leaves `{ticket}` out.

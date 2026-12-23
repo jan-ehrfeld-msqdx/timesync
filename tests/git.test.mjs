@@ -148,3 +148,10 @@ test("{branch} placeholder: branch name without prefix and leading ticket, dashe
   const [m] = await run([coding()], { note_format: "{branch} / {commits}", repos: [{ path: r2.dir }] });
   assert.equal(m.note.text, "Work on main", "no branch on main: placeholder is empty");
 });
+
+test("branch checked out before the entry, no commit yet: the branch still becomes the booking", async () => {
+  const r = makeRepo();
+  r.branch("07:00", "feature/ABC-9-review");
+  const [out] = await run([coding()], { repos: [{ path: r.dir }] });
+  assert.equal(out.note.text, "ABC-9");
+});
