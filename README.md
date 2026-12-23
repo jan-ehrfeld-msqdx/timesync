@@ -27,6 +27,12 @@ Credentials are the exception: they never go into the config, but into environme
 The **category** of an entry selects the phase and the label, its **tags** select the project
 (client tag). Break categories, skip rules, rounding and attendance work the same for every source.
 
+### Timeular: running timer
+
+A timer that is still running is booked up to the current time (today's entry grows with each sync, the existing
+Teambox entry is updated). It counts towards attendance as well. Set `"include_running": false` in the
+`source` block to book only stopped entries.
+
 ### CSV example
 
 ```json
@@ -243,6 +249,7 @@ What is covered:
 - `attendance.test.mjs`: work/pause periods, the 30-minute minimum break, rounding.
 - `dates.test.mjs`: `today`, `yesterday`, `this week`, `last week`.
 - `csv.test.mjs`: the CSV source (columns, date formats, durations, stable ids, bad rows).
+- `timeular.test.mjs`: the Timeular source with a fake API (running timer, `include_running`).
 - `git.test.mjs`: the git enricher, using throw-away git repos with fixed commit dates (tickets, branches, prefixes per client, own commits only, slots).
 - `e2e.test.mjs`: runs `sync.mjs` against a fake Teambox server on localhost: create, update, delete, closed days, hand-filled attendance, `--dry-run`.
 

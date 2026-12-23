@@ -27,10 +27,28 @@ async function login(base, h) {
 }
 
 export async function fetchEntries(ctx) {
-  const { from, to, helpers: h } = ctx;
+  const { from, to, source, helpers: h } = ctx;
   const base = baseUrl(ctx);
-  const res = await h.http("GET", `${base}/time-entries/${h.fmtTs(from)}/${h.fmtTs(to)}`, await login(base, h));
-  return res.timeEntries ?? []; // already in the common shape
+  const auth = await login(base, h);
+  const res = await h.http("GET", `${base}/time-entries/${h.fmtTs(from)}/${h.fmtTs(to)}`, auth);
+  const entries = res.timeEntries ?? []; // already in the common shape
+
+  // a running timer is not in that list: book it up to now ("include_running": false turns this off)
+  if (source.include_running !== false) {
+    const tracking = await h.http("GET", `${base}/tracking`, auth);
+    const started = tracking?.startedAt && h.parseTs(tracking.startedAt);
+    const now = new Date();
+    if (started && started >= from && started < to && started < now && tracking.activity) {
+      entries.push({
+        id: tracking.id,
+        activity: tracking.activity,
+        duration: { startedAt: tracking.startedAt, stoppedAt: h.fmtTs(now < to ? now : to) },
+        note: tracking.note,
+        _running: true,
+      });
+    }
+  }
+  return entries;
 }
 
 export async function listActivities(ctx) {

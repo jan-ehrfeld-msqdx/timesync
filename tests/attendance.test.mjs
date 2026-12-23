@@ -33,6 +33,15 @@ test("a tracked break of 30 minutes or more is kept as it is", () => {
   assert.equal(r.worked, 7.25);
 });
 
+test("breaks at the start or end of the day are skipped", () => {
+  const r = att([entry("1", "Break", "08:00", "08:30"), entry("2", "Coding", "08:30", "16:00"), entry("3", "Break", "16:00", "16:30")]);
+  const p = r.payload.periods;
+  assert.equal(p[0].isPause, false);
+  assert.equal(p[p.length - 1].isPause, false);
+  assert.equal(r.worked, 7.5);
+  assert.match(att([entry("1", "Break", "08:00", "09:00")]).problem, /only breaks/);
+});
+
 test("break names are case-insensitive", () => {
   const r = att([entry("1", "Coding", "08:00", "12:00"), entry("2", "BREAK", "12:00", "12:30"), entry("3", "Coding", "12:30", "15:00")]);
   assert.equal(r.payload.periods.filter((p) => p.isPause).length, 1);
